@@ -87,6 +87,12 @@ namespace {
                 // from the translation file Localization::Load just refreshed.
                 Moons::RefreshNames();
 
+                // Which moon schedule to follow. Here rather than at plugin
+                // load because it asks whether Moons and Stars is in the
+                // process, and reads its INI after that plugin's kPostLoad --
+                // where 2.1 rewrites the file -- has already run.
+                Moons::Load();
+
                 Events::Load();
 
                 // Log what the names actually resolved to.

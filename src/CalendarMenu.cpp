@@ -5,6 +5,8 @@
 #include <RE/F/FxDelegate.h>
 #include <RE/F/FxResponseArgs.h>
 
+#include <Windows.h>
+
 #include "Events.h"
 #include "Localization.h"
 #include "Moons.h"
@@ -36,9 +38,13 @@ namespace {
     // weekday column it falls in, and what (if anything) happens on it. Doing
     // that here keeps all the calendar rules in C++ and leaves AS2 purely
     // presentational.
+    //
+    // a_moons is the lunar cycle, read once by the caller for the whole month
+    // rather than per cell -- see Moons::Cycle. The anchor is several game
+    // reads, and it cannot change while one month is being pushed.
     void BuildDays(RE::GFxMovieView* a_movie, const GameDate::Date& a_view,
-                   const GameDate::Date& a_today, RE::GFxValue& a_out,
-                   StringStore& a_strings) {
+                   const GameDate::Date& a_today, const Moons::Cycle& a_moons,
+                   RE::GFxValue& a_out, StringStore& a_strings) {
         a_movie->CreateArray(std::addressof(a_out));
 
         const int daysInMonth = GameDate::DaysInMonth(a_view.month);
@@ -60,15 +66,6 @@ namespace {
             }
         }
 
-        // The lunar cycle, read once for the whole month rather than per cell.
-        // See Moons::Cycle -- the anchor is several game reads, and it cannot
-        // change while one month is being pushed.
-        //
-        // Taken even when the moons are switched off: it is four reads, and
-        // hoisting the settings test into the loop instead would mean the
-        // disabled path still branched per cell.
-        const auto moonCycle = Moons::Cycle::Current();
-
         for (int day = 1; day <= daysInMonth; ++day) {
             RE::GFxValue cell;
             a_movie->CreateObject(std::addressof(cell));
@@ -81,33 +78,47 @@ namespace {
                            RE::GFxValue{ a_view.year == a_today.year &&
                                          a_view.month == a_today.month && day == a_today.day });
 
-            // The moon, on the days worth marking.
+            // The moons, on the days worth marking.
             //
-            // Moons::IsMarked picks those: the day a phase BEGINS, for all
-            // eight phases -- nine to eleven days a month, one every three.
-            // Testing which phase a day falls in would mark every cell, since
-            // a phase lasts three days; only the day it changes is news.
+            // Moons::IsMarked picks those: the day a phase CHANGES. Testing
+            // which phase a day falls in would mark every cell, since a phase
+            // lasts several days; only the day it changes is news.
             //
-            // "moon" is left ABSENT on an unmarked day rather than sent as -1,
-            // so the movie tests for the member instead of for a sentinel and
-            // an older .swf paired with a newer DLL simply draws nothing.
+            // Vanilla moons always match, so one marker ("moon") speaks for
+            // both. Under Moons and Stars they run separate schedules, and
+            // Secunda gets its own ("moon2") -- each sent only on the days
+            // THAT moon changes, so a cell can carry either, both or neither.
+            //
+            // A marker is left ABSENT on an unmarked day rather than sent as
+            // -1, so the movie tests for the member instead of for a sentinel
+            // and an older .swf paired with a newer DLL simply draws nothing
+            // for what it does not know.
+            //
+            // The names travel with them for the detail line, so the movie
+            // never maps a phase number onto a word -- that mapping is
+            // translated, and translation lives here. Not copied into
+            // a_strings: both name functions return references into caches
+            // that outlive this push, so the borrowed pointer stays good.
             if (Settings::showMoonPhases) {
                 const GameDate::Date cellDate{ a_view.year, a_view.month, day };
-                if (moonCycle.IsMarked(cellDate)) {
-                    const auto phase = moonCycle.PhaseOf(cellDate);
+
+                if (a_moons.IsMarked(Moons::Body::kMasser, cellDate)) {
+                    const auto phase = a_moons.PhaseOf(Moons::Body::kMasser, cellDate);
                     cell.SetMember("moon",
                                    RE::GFxValue{ static_cast<double>(static_cast<int>(phase)) });
+                    const auto& name = a_moons.separate
+                                           ? Moons::LabelledPhaseName(Moons::Body::kMasser, phase)
+                                           : Moons::PhaseName(phase);
+                    cell.SetMember("moonName", RE::GFxValue{ name.c_str() });
+                }
 
-                    // The name travels with it for the detail line, so the
-                    // movie never has to map a phase number onto a word --
-                    // that mapping is translated, and translation lives here.
-                    //
-                    // Not copied into a_strings: PhaseName returns a
-                    // reference to a cache that outlives this push, so the
-                    // pointer GFxValue borrows stays good without a per-cell
-                    // string.
-                    cell.SetMember("moonName",
-                                   RE::GFxValue{ Moons::PhaseName(phase).c_str() });
+                if (a_moons.separate && a_moons.IsMarked(Moons::Body::kSecunda, cellDate)) {
+                    const auto phase = a_moons.PhaseOf(Moons::Body::kSecunda, cellDate);
+                    cell.SetMember("moon2",
+                                   RE::GFxValue{ static_cast<double>(static_cast<int>(phase)) });
+                    cell.SetMember("moon2Name",
+                                   RE::GFxValue{
+                                       Moons::LabelledPhaseName(Moons::Body::kSecunda, phase).c_str() });
                 }
             }
 
@@ -213,7 +224,8 @@ CalendarMenu::CalendarMenu() {
                   RE::UI_MENU_FLAGS::kDisablePauseMenu, RE::UI_MENU_FLAGS::kUsesMenuContext,
                   RE::UI_MENU_FLAGS::kTopmostRenderedMenu,
                   RE::UI_MENU_FLAGS::kRequiresUpdate);
-    depthPriority = 3;
+    // kStandard is 3, the value this always used; CommonLib 17+ types it.
+    depthPriority = RE::UI_DEPTH_PRIORITY::kStandard;
     inputContext = Context::kMenuMode;
 
     // LoadMovie, not LoadMovieEx.
@@ -470,8 +482,19 @@ void CalendarMenu::PushMonth(int year, int month) {
         data.SetMember("labels", labels);
     }
 
+    // Taken even when the moons are switched off: it is four reads, and
+    // hoisting the settings test into the loop instead would mean the
+    // disabled path still branched per cell.
+    const auto moons = Moons::Cycle::Current();
+
+    // Whether Masser and Secunda keep separate schedules this session (Moons
+    // and Stars is loaded). The movie colours each moon's marker differently
+    // only then: under vanilla one marker stands for both, and it keeps the
+    // look it has always had.
+    data.SetMember("moonsSeparate", RE::GFxValue{ moons.separate });
+
     RE::GFxValue days;
-    BuildDays(uiMovie.get(), view, today, days, strings);
+    BuildDays(uiMovie.get(), view, today, moons, days, strings);
     data.SetMember("days", days);
 
     // Which button hints to draw.
@@ -598,6 +621,15 @@ void CalendarMenu::AdvanceMovie(float a_interval, std::uint32_t a_currentTime) {
         PushMonth(view.year, view.month);
     }
 
+    // Clipboard text for the note editor, one frame after the movie asked.
+    // Sent even when empty, so the movie is never left waiting on a reply.
+    if (pendingPaste) {
+        RE::FxResponseArgs<1> pasteArgs;
+        pasteArgs.Add(RE::GFxValue{ pendingPaste->c_str() });
+        RE::FxDelegate::Invoke(uiMovie.get(), "pasteText", pasteArgs);
+        pendingPaste.reset();
+    }
+
     RE::IMenu::AdvanceMovie(a_interval, a_currentTime);
 }
 
@@ -619,11 +651,83 @@ void CalendarMenu::Accept(RE::FxDelegateHandler::CallbackProcessor* a_processor)
 
     a_processor->Process("BeginTextInput", OnBeginTextInput);
     a_processor->Process("EndTextInput", OnEndTextInput);
+    a_processor->Process("RequestPaste", OnRequestPaste);
 
     // A diagnostic channel for the movie. Not used by the menu itself -- it is
     // here so ActionScript problems can be seen in the log rather than
     // guessed at, since a .swf has nowhere else to report.
     a_processor->Process("Log", OnLog);
+}
+
+namespace {
+    // The Windows clipboard as UTF-8, made fit for a one-line note field.
+    //
+    // Both edit fields are single-line, so line breaks and tabs become single
+    // spaces (a pasted paragraph then reads as one line rather than losing
+    // everything after the first break), and any other control character is
+    // dropped -- the game's fonts have no glyph for them and they would show
+    // as boxes. Length is left to the movie, which knows the field's maxChars
+    // and how much of it the caret position leaves.
+    std::string ReadClipboardText() {
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+            return {};
+        }
+
+        // The game window owns nothing here; a null owner is the documented
+        // way to read without taking the clipboard over.
+        if (!OpenClipboard(nullptr)) {
+            logger::warn("paste: the clipboard is busy (error {})", GetLastError());
+            return {};
+        }
+
+        std::wstring wide;
+        if (HANDLE handle = GetClipboardData(CF_UNICODETEXT)) {
+            if (const auto* text = static_cast<const wchar_t*>(GlobalLock(handle))) {
+                // Bounded by the allocation, not trusted to be terminated.
+                const auto capacity = GlobalSize(handle) / sizeof(wchar_t);
+                wide.assign(text, wcsnlen(text, capacity));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+
+        std::wstring clean;
+        clean.reserve(wide.size());
+        for (std::size_t i = 0; i < wide.size(); ++i) {
+            const wchar_t c = wide[i];
+            if (c == L'\r' || c == L'\n' || c == L'\t') {
+                // \r\n is one break, not two spaces.
+                if (c == L'\r' && i + 1 < wide.size() && wide[i + 1] == L'\n') {
+                    ++i;
+                }
+                clean.push_back(L' ');
+            } else if (c >= 0x20 && c != 0x7F) {
+                clean.push_back(c);
+            }
+        }
+
+        if (clean.empty()) {
+            return {};
+        }
+
+        const int size = WideCharToMultiByte(CP_UTF8, 0, clean.data(),
+                                             static_cast<int>(clean.size()), nullptr, 0,
+                                             nullptr, nullptr);
+        std::string utf8(static_cast<std::size_t>(std::max(size, 0)), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, clean.data(), static_cast<int>(clean.size()),
+                            utf8.data(), size, nullptr, nullptr);
+        return utf8;
+    }
+}
+
+void CalendarMenu::OnRequestPaste(const RE::FxDelegateArgs& a_args) {
+    auto* menu = static_cast<CalendarMenu*>(a_args.GetHandler());
+    if (!menu) {
+        return;
+    }
+
+    menu->pendingPaste = ReadClipboardText();
+    logger::debug("paste: {} byte(s) from the clipboard", menu->pendingPaste->size());
 }
 
 void CalendarMenu::OnLog(const RE::FxDelegateArgs& a_args) {

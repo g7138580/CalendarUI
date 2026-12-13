@@ -246,6 +246,17 @@ class MessageBox extends MovieClip
    static var MOON_EDGE_ALPHA = 70;
    static var MOON_EDGE_LINE = 1;
 
+   // When Moons and Stars runs the two moons on separate schedules, each gets
+   // its own marker in its own corner: Masser top-right (where the single
+   // vanilla marker always sat), Secunda top-left. A corner always means the
+   // same moon, so a cell showing only one of them is still unambiguous.
+   //
+   // Tinted after the moons themselves -- Masser's red, Secunda's silver -- so
+   // the pair reads as two different bodies at a glance. Vanilla keeps the
+   // gold: there, one marker stands for both moons.
+   static var MASSER_LIT_COLOR = 0xE3A285;
+   static var SECUNDA_LIT_COLOR = 0xD6DCE6;
+
    // Below DEPTH_CELLS so every frame sits behind every button.
    static var DEPTH_FRAMES = 99;
    static var MARGIN = 34;
@@ -303,6 +314,7 @@ class MessageBox extends MovieClip
       gfx.io.GameDelegate.addCallBack("setPlatform", this, "SetPlatform");
       gfx.io.GameDelegate.addCallBack("setKeys", this, "SetKeys");
       gfx.io.GameDelegate.addCallBack("setNoteKeys", this, "SetNoteKeys");
+      gfx.io.GameDelegate.addCallBack("pasteText", this, "PasteText");
    }
 
    // The game's font, referenced the way the vanilla fields reference it.
@@ -379,6 +391,10 @@ class MessageBox extends MovieClip
    static var SCAN_ESCAPE = 1;
    static var SCAN_TAB = 15;
    static var SCAN_ENTER = 28;
+
+   // V, for Ctrl+V in the note editor. Fixed rather than configurable: paste
+   // is Ctrl+V everywhere, and a player expects it to be here too.
+   static var SCAN_V = 47;
    static var SCAN_UNKNOWN = -1;
 
 
@@ -727,6 +743,19 @@ class MessageBox extends MovieClip
                && (!this.NoteDeleteCtrl || Key.isDown(Key.CONTROL)))
             {
                this.OpenDeleteConfirm();
+               return true;
+            }
+
+            // Paste. Skyrim's Scaleform has no clipboard of its own, so an
+            // input field ignores Ctrl+V -- and would type the "v". The key
+            // is swallowed here and the plugin reads the Windows clipboard;
+            // the text comes back through PasteText on the next frame.
+            //
+            // After the delete check, so a delete rebound to Ctrl+V (odd, but
+            // allowed) keeps working as the player configured it.
+            if(delScan == MessageBox.SCAN_V && Key.isDown(Key.CONTROL))
+            {
+               gfx.io.GameDelegate.call("RequestPaste", []);
                return true;
             }
 
@@ -1268,7 +1297,7 @@ class MessageBox extends MovieClip
          text.SetText(mark, true);
 
          // The square, drawn behind the button at the same centre.
-         this.DrawCellFrame(i, cell._x, cell._y, day.isToday, day.moon);
+         this.DrawCellFrame(i, cell._x, cell._y, day.isToday, day.moon, day.moon2);
 
          cell.disableFocus = false;
          cell.CellIndex = i;
@@ -1302,7 +1331,7 @@ class MessageBox extends MovieClip
    // The clip is created once and REDRAWN on selection changes, so it keeps a
    // fixed name and its own remembered "is today" flag -- PaintCellFrame
    // needs that to restore the right look when selection moves away.
-   function DrawCellFrame(aiIndex, aiX, aiY, abToday, aiMoon)
+   function DrawCellFrame(aiIndex, aiX, aiY, abToday, aiMoon, aiMoon2)
    {
       var frame = this.FrameContainer.createEmptyMovieClip(
          "frame" + aiIndex, aiIndex);
@@ -1318,6 +1347,12 @@ class MessageBox extends MovieClip
       // undefined means "no phase on this day" -- C++ omits the member rather
       // than sending a sentinel, so the absence carries through unchanged.
       frame.MoonPhase = aiMoon;
+
+      // Secunda's own marker, sent only when the moons run separately (Moons
+      // and Stars). MoonsSeparate is what switches the colours: a Masser-only
+      // day under Moons and Stars must still be drawn red, not vanilla gold.
+      frame.MoonPhase2 = aiMoon2;
+      frame.MoonsSeparate = this.Data.moonsSeparate == true;
 
       this.PaintCellFrame(aiIndex, false);
    }
@@ -1385,7 +1420,13 @@ class MessageBox extends MovieClip
       // takes it with the border -- it has to go back on every repaint.
       if(frame.MoonPhase != undefined)
       {
-         this.DrawMoon(frame, frame.MoonPhase);
+         this.DrawMoon(frame, frame.MoonPhase, false,
+                       frame.MoonsSeparate ? MessageBox.MASSER_LIT_COLOR
+                                           : MessageBox.MOON_LIT_COLOR);
+      }
+      if(frame.MoonPhase2 != undefined)
+      {
+         this.DrawMoon(frame, frame.MoonPhase2, true, MessageBox.SECUNDA_LIT_COLOR);
       }
    }
 
@@ -1519,11 +1560,19 @@ class MessageBox extends MovieClip
    //
    // That does mean this MUST be called from PaintCellFrame, after its clear()
    // -- which is exactly where it is called from.
-   function DrawMoon(aClip, aiPhase)
+   //
+   // abLeft puts it in the top-LEFT corner instead (Secunda, when the moons
+   // run separately); aiLitColor tints the lit face.
+   function DrawMoon(aClip, aiPhase, abLeft, aiLitColor)
    {
       // Top-right corner of the cell. The clip's origin is the cell centre,
       // so the corner is +W/2, -H/2 and the inset walks back in from there.
       var cx = MessageBox.CELL_W / 2 - MessageBox.MOON_INSET;
+      if(abLeft == true)
+      {
+         cx = -cx;
+      }
+      var litColor = aiLitColor != undefined ? aiLitColor : MessageBox.MOON_LIT_COLOR;
       var cy = -MessageBox.CELL_H / 2 + MessageBox.MOON_INSET;
       var r = MessageBox.MOON_R;
 
@@ -1544,7 +1593,7 @@ class MessageBox extends MovieClip
       // The lit part, drawn without a line so it does not double the outline
       // already around the body.
       aClip.lineStyle(undefined);
-      aClip.beginFill(MessageBox.MOON_LIT_COLOR, MessageBox.MOON_LIT_ALPHA);
+      aClip.beginFill(litColor, MessageBox.MOON_LIT_ALPHA);
 
       if(aiPhase == MessageBox.MOON_FULL)
       {
@@ -1873,6 +1922,13 @@ class MessageBox extends MovieClip
       if(aDay.moonName != undefined && aDay.moonName.length > 0)
       {
          head = head + "   " + aDay.moonName;
+      }
+
+      // Secunda, when it runs its own schedule. The name already carries the
+      // moon's ("Secunda: Full Moon"), as Masser's does in that mode.
+      if(aDay.moon2Name != undefined && aDay.moon2Name.length > 0)
+      {
+         head = head + "   " + aDay.moon2Name;
       }
 
       if(aDay.events.length > 0)
@@ -2677,6 +2733,74 @@ class MessageBox extends MovieClip
    {
       this.EditField = aiWhich;
       this.RefreshFieldHighlight();
+   }
+
+   // Clipboard text from the plugin, after Ctrl+V. See handleInput.
+   //
+   // Inserted at the caret of the live field, replacing any selection, the
+   // way a paste works anywhere else. The plugin has already flattened line
+   // breaks and stripped control characters; what is left here is fitting it
+   // into maxChars, which only the field knows.
+   //
+   // Focus is deliberately NOT moved. The field already has it (the key that
+   // asked for this was typed into it), and calling setFocus again risks the
+   // focus path -- see FocusEditField. If the field has somehow lost focus,
+   // the text goes on the end instead.
+   function PasteText(asText)
+   {
+      if(!this.Editing || asText == undefined || asText.length == 0)
+      {
+         return;
+      }
+
+      var f = this.EditField == 0 ? this.EditName : this.EditDesc;
+      if(f == undefined)
+      {
+         return;
+      }
+
+      var text = f.text;
+      var begin = text.length;
+      var end = text.length;
+      var focused = eval(Selection.getFocus()) == f;
+      if(focused)
+      {
+         begin = Selection.getBeginIndex();
+         end = Selection.getEndIndex();
+         if(begin < 0 || end < begin)
+         {
+            begin = text.length;
+            end = text.length;
+         }
+      }
+
+      // Room left once the selection is replaced. Setting .text bypasses
+      // maxChars -- that only limits typing -- so it is enforced here.
+      var insert = asText;
+      if(f.maxChars != undefined && f.maxChars > 0)
+      {
+         var room = f.maxChars - (text.length - (end - begin));
+         if(room <= 0)
+         {
+            return;
+         }
+         if(insert.length > room)
+         {
+            insert = insert.substr(0, room);
+         }
+      }
+
+      f.text = text.substr(0, begin) + insert + text.substr(end);
+
+      // Reapplied because replacing .text can drop the format the field was
+      // built with -- see MakeEditField -- and the embedded font with it.
+      f.setTextFormat(f.getNewTextFormat());
+
+      if(focused)
+      {
+         var caret = begin + insert.length;
+         Selection.setSelection(caret, caret);
+      }
    }
 
    // The border colour that shows which field has the keyboard.

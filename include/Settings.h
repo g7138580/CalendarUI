@@ -89,18 +89,26 @@ namespace Settings {
     // kind of thing a calendar is FOR, and it costs a corner of a cell.
     inline bool showMoonPhases = true;
 
-    // The lunar cycle, in days, and how long one phase lasts.
+    // Follow Moons and Stars - Sky Overhaul SKSE when it is loaded.
+    //
+    // On by default. When po3_MoonMod.dll is in the game, the calendar reads
+    // its po3_MoonMod.ini and shows each moon on its own schedule, exactly as
+    // the sky does; CycleDays and DaysPerPhase below are then ignored. Off
+    // forces the vanilla math whatever is installed. See Moons::Load.
+    inline bool useMoonsAndStars = true;
+
+    // The lunar cycle, in days, and how long one phase lasts -- for the
+    // vanilla engine, or any sky mod other than Moons and Stars.
     //
     // Vanilla is 24 days over eight phases -- three days each -- and those are
     // the defaults. They are settings rather than constants because the moons
     // are the one part of this calendar a mod is likely to have changed
-    // underneath us: Moons and Stars - Sky Overhaul, for instance, runs Masser
-    // on 24 days and Secunda on 20. There is no API to ask such a mod what it
-    // did, so the next best thing is letting the player tell us.
+    // underneath us. Moons and Stars is detected and followed on its own;
+    // for anything else, the next best thing is letting the player tell us.
     //
     // The two are kept separate rather than deriving one from the other so an
     // uneven cycle still works: the last phase is short instead of the count
-    // being wrong. See Moons::PhaseOf, which clamps for exactly that case.
+    // being wrong. See Moons::Schedule::At, which clamps for exactly that case.
     inline int moonCycleDays = 24;
     inline int moonDaysPerPhase = 3;
 

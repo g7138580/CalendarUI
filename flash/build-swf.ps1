@@ -203,35 +203,10 @@ if ($Deploy) {
     Copy-Item $out (Join-Path $dist 'CalendarUI.swf') -Force
     Write-Host "Deployed to dist/CalendarUI/Interface/" -ForegroundColor Green
 
-    # Also deploy into the MO2 mods folder, the way build.ps1 does for the
-    # DLL. Without this the game keeps loading whatever .swf was there last,
-    # which is indistinguishable in game from the new one not working -- an
-    # entire test cycle was spent on a stale movie once already.
-    $mods = if ($env:SKYRIM_MODS_FOLDER) { $env:SKYRIM_MODS_FOLDER }
-            else { 'e:\Skyrim Modlists\Winds of the North\mods' }
-
-    # The mod's folder name is NOT always "CalendarUI". Winds of the North
-    # installs it as "[NoDelete] CalendarUI" -- the Wabbajack prefix marking a
-    # folder the modlist installer must not remove. Deploying to a guessed
-    # "CalendarUI" there would silently CREATE a second, empty-but-for-the-swf
-    # mod that MO2 has never heard of: the build reports success, the game
-    # keeps loading the old movie from the real folder, and nothing looks
-    # wrong. So the existing folder is found rather than assumed, and a miss
-    # is a warning instead of a new directory.
-    $modDir = $null
-    foreach ($name in @($env:CALENDARUI_MOD_FOLDER, 'CalendarUI', '[NoDelete] CalendarUI')) {
-        if (-not $name) { continue }
-        $candidate = Join-Path $mods $name
-        if (Test-Path -LiteralPath $candidate) { $modDir = $candidate; break }
-    }
-
-    if ($modDir) {
-        $target = Join-Path $modDir 'Interface'
-        New-Item -ItemType Directory -Force -Path $target | Out-Null
-        Copy-Item $out (Join-Path $target 'CalendarUI.swf') -Force
-        Write-Host "Deployed to $target" -ForegroundColor Green
-    } else {
-        Write-Warning "No CalendarUI mod folder found under $mods -- the .swf was NOT deployed to the game."
-        Write-Warning "  Set CALENDARUI_MOD_FOLDER to the mod's folder name if it differs."
-    }
+    # Also deploy into every MO2 mod folder, from the same list build.ps1
+    # uses (deploy.ps1). Without this the game keeps loading whatever .swf was
+    # there last, which is indistinguishable in game from the new one not
+    # working -- an entire test cycle was spent on a stale movie once already.
+    . (Join-Path $here '..\deploy.ps1')
+    Copy-FileToTargets $out 'Interface\CalendarUI.swf'
 }

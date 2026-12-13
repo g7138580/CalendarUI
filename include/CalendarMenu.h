@@ -124,6 +124,15 @@ private:
 
     static void SetTextInput(bool a_allow);
 
+    // Ctrl+V in the note editor.
+    //
+    // Skyrim's Scaleform is set up without a clipboard, so an input field
+    // ignores paste entirely -- and the "v" of Ctrl+V would be typed instead.
+    // The movie swallows the key and asks for the text; this reads the
+    // Windows clipboard and hands it back on the next frame (see
+    // AdvanceMovie), and the movie inserts it at the caret itself.
+    static void OnRequestPaste(const RE::FxDelegateArgs& a_args);
+
     // Lets the movie write to the plugin's log. See OnLog.
     static void OnLog(const RE::FxDelegateArgs& a_args);
 
@@ -155,4 +164,9 @@ private:
     // run while ActionScript is still on the stack -- doing so tore down the
     // popup and cells underneath the very function that asked for it.
     bool refreshPending = false;
+
+    // Clipboard text waiting to go back to the movie, set by OnRequestPaste
+    // and delivered in AdvanceMovie -- for the same reason as refreshPending:
+    // nothing is pushed into the movie while its own callback is on the stack.
+    std::optional<std::string> pendingPaste;
 };
