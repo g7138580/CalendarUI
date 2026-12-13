@@ -216,6 +216,16 @@ Deleting is either the `F4` prompt, which asks first, or clearing both fields
 -- an entirely blank note removes itself rather than occupying a day as an
 invisible entry.
 
+**`Ctrl+V` pastes** into whichever field has the caret, replacing any
+selection. Skyrim's Scaleform is set up without a clipboard, so a field ignores
+paste on its own and would type the `v` instead. The movie swallows the key and
+calls `RequestPaste`; the plugin reads the Windows clipboard and sends the text
+back through `pasteText` on the *next frame* (from `AdvanceMovie`, never from
+inside the callback -- the same rule as the month re-push). Line breaks and tabs
+become spaces, since both fields are one line, and other control characters
+are dropped. The movie enforces `maxChars` itself, because assigning `.text`
+bypasses it.
+
 ### Text entry
 
 Getting a Scaleform text field to work in Skyrim is the fiddly part, and the
@@ -265,6 +275,43 @@ from a day with no phase marked.
 
 Phase names go through the translation table (`CalendarUI_MoonFull` and
 friends), so a localized game names them in its own language.
+
+### Moons and Stars - Sky Overhaul
+
+When [Moons and Stars](https://www.nexusmods.com/skyrimspecialedition/mods/73336)
+(`po3_MoonMod.dll`) is loaded, the calendar follows it automatically. That mod
+replaces the engine's shared modulo with one list of textures **per moon**,
+each held for `iPhaseLengthInDays` days, so the two moons drift apart -- by
+default Masser keeps 24 days and Secunda runs 20.
+
+It has no API, but it does not need one: its phase rule is public (MIT source,
+`powerof3/MoonMod`) and is a single line,
+
+    index = (uint32)GameDaysPassed % (paths.size() * phaseLength) / phaseLength
+
+so `Moons::Load` reads the same `po3_MoonMod.ini` at `kDataLoaded` and applies
+the same line, which reproduces the sky on any date. Details that matter:
+
+* **Detection is `GetModuleHandle`**, not a file check -- a mod disabled in MO2
+  leaves nothing in the virtual Data folder anyway, but the loaded module is
+  what proves the hooks are in the game.
+* **Both key spellings are read.** 2.1 renamed `Phase Path` to `sPhasePath` and
+  `Phase Length in Days` to `iPhaseLengthInDays`. 2.1 upgrades an old file in
+  its own `kPostLoad`, which is before our `kDataLoaded`, so we see what it
+  used; 2.0.x never upgrades, so the old names are still accepted.
+* **Textures are mapped back to phases** by their file name (`masser_three_wan`
+  is waning gibbous). A custom texture with some other name is placed by its
+  position in the list. Secunda's default list repeats phases (three `full`
+  entries, then two `three_wan`...), so a day is marked when the **phase**
+  changes, not every time the texture slot does.
+* **Both moons need a list**, or the mod leaves vanilla phases in place -- and
+  so does the calendar.
+
+In that mode each moon gets its own marker: Masser in red in the top-right
+corner, Secunda in silver in the top-left, and the detail line names both
+(`Masser: Full Moon   Secunda: Waning Gibbous`, via `CalendarUI_Masser` /
+`CalendarUI_Secunda`). Under vanilla nothing changes: one gold marker stands for
+both moons. `UseMoonsAndStars=0` turns detection off.
 
 ## Holidays
 
@@ -331,6 +378,7 @@ games use the 31st, which is the right call for a Skyrim-era mod.
 | | `NoteDeleteKey` | `0x3E` (F4) | deletes the note being edited |
 | | `NoteDeleteNeedsCtrl` | `0` | set to `1` if you rebind delete to a letter |
 | `Moons` | `ShowMoonPhases` | `1` | the disc in a day's top-right corner |
+| | `UseMoonsAndStars` | `1` | follow Moons and Stars when it is loaded |
 | | `CycleDays` | `24` | vanilla's lunar cycle |
 | | `DaysPerPhase` | `3` | 8 phases x 3 days = the 24-day cycle |
 | `Seasons` | `WinterStart` | `Evening Star` | month name or 0-based index |
@@ -389,11 +437,11 @@ game's own moon textures -- the icon should not disagree with the sky.
 
 `CycleDays` and `DaysPerPhase` are settings rather than constants because the
 moons are the one thing a mod is likely to have changed underneath the
-calendar -- *Moons and Stars - Sky Overhaul*, for instance, runs Masser on 24
-days and Secunda on 20. There is no API to ask such a mod what it did, so the
-next best thing is letting the player say. Both are validated positive at load;
-they are divided by once per cell, so a `0` would otherwise be a divide by
-zero.
+calendar. *Moons and Stars* is detected and followed on its own (see
+[Moons and Stars](#moons-and-stars---sky-overhaul)) and these are then ignored;
+for any other sky mod, the next best thing is letting the player say. Both are
+validated positive at load; they are divided by once per cell, so a `0` would
+otherwise be a divide by zero.
 
 The disc is drawn with the AS2 drawing API, not attached as artwork -- the same
 choice the cell frames make. No new symbol has to be authored into the SWF, so
@@ -507,18 +555,33 @@ fork is what lets one binary serve **1.6 and 1.7** -- stock CommonLibSSE-NG
 misreads the 1.7 minor-version bump as SE. Building it is most of the build
 time; the plugin itself takes seconds.
 
+The fork's 17.0 release moved its utility layer (`REX`) into a separate
+`commonlib-shared` package. That is installed through vcpkg from the overlay
+port the submodule carries (`vcpkg-configuration.json` points at
+`lib/commonlibsse-ng/cmake/ports`), and `vcpkg.json` mirrors the fork's own
+dependency list and baseline -- update both together when moving the
+submodule.
+
 Then:
 
 ```powershell
 .\build.ps1
 ```
 
-Builds and deploys the DLL, the INI and the event data. Set
-`SKYRIM_MODS_FOLDER` to your MO2 `mods` directory first, and
-`CALENDARUI_MOD_FOLDER` if the mod is installed under a name other than
-`CalendarUI`. A Wabbajack list may use something like `[NoDelete] CalendarUI`,
-and deploying to a guessed name silently creates a folder MO2 has never heard
-of while the game goes on loading the old DLL.
+Builds the DLL, then deploys it with the INI, the event data and the
+translations into every MO2 mod folder listed in `deploy.ps1` (or in
+`CALENDARUI_DEPLOY_TARGETS`, semicolon-separated, which overrides it). A
+modlist's `mods` folder must already exist; the `CalendarUI` folder inside it is
+created if needed, and MO2 then lists it as disabled until you tick it.
+
+An installed `CalendarUI.ini` is **merged**, not overwritten: the new file and
+its comments arrive, and every value the player had set is written back
+(uncommenting a key the new file only shows commented, appending one it no
+longer mentions). Copying it over reset the hotkey on every update.
+
+Building with plain CMake instead still deploys to a single folder when
+`SKYRIM_MODS_FOLDER` (and optionally `CALENDARUI_MOD_FOLDER`) is set; `build.ps1`
+clears both so the two never copy at once.
 
 It does **not** build the `.swf` -- that is a separate step, because it needs
 FFDec rather than the C++ toolchain:
@@ -529,8 +592,8 @@ cd flash
 ```
 
 Run it after any change to `flash/src/CalendarMenu.as`. `-Deploy` copies the
-result into `dist/CalendarUI/Interface/`; without it the build stops at
-`flash/CalendarUI.swf`.
+result into `dist/CalendarUI/Interface/` and into the same `deploy.ps1`
+targets; without it the build stops at `flash/CalendarUI.swf`.
 
 ## Opening it from other mods
 

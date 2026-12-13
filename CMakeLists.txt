@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(CalendarUI VERSION 0.1.0 LANGUAGES CXX)
+project(CalendarUI VERSION 1.2.0 LANGUAGES CXX)
 
 # Where the built .dll gets copied. Set SKYRIM_MODS_FOLDER to your MO2 "mods"
 # directory and the plugin lands in <mods>/Calendar/SKSE/Plugins.

@@ -3,12 +3,12 @@ set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_PROVIDED_FORTRAN ON)
 
-# Pin the MSVC toolset used to build dependencies.
+# No toolset pin.
 #
-# The manifest baseline pins fmt 9.1.0, which uses stdext::checked_array_iterator.
-# That type was removed from the MSVC STL in toolset 14.5x (VS 2026), so building
-# fmt with the newest installed toolset fails outright. 14.44 still provides it.
-#
-# vcpkg auto-selects the newest installed toolset and ignores the ambient
-# vcvars environment, so the version has to be set here rather than in the shell.
-set(VCPKG_PLATFORM_TOOLSET_VERSION "14.44")
+# This used to pin VCPKG_PLATFORM_TOOLSET_VERSION to 14.44, because the old
+# manifest baseline pulled fmt 9.1.0, which uses stdext::checked_array_iterator
+# -- removed from the MSVC STL in 14.5x (VS 2026). The CommonLibSSE-NG update
+# dropped fmt altogether (spdlog now formats through std::format), so the pin
+# only got in the way: on a VS 2026 install vcpkg could no longer resolve the
+# pinned 14.44 compiler ("No CMAKE_C_COMPILER could be found") and every
+# dependency failed before building.

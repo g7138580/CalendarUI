@@ -127,6 +127,8 @@ namespace Settings {
         // Moons.
         showMoonPhases = GetPrivateProfileIntW(L"Moons", L"ShowMoonPhases",
                                                showMoonPhases ? 1 : 0, kIniPath) != 0;
+        useMoonsAndStars = GetPrivateProfileIntW(L"Moons", L"UseMoonsAndStars",
+                                                 useMoonsAndStars ? 1 : 0, kIniPath) != 0;
 
         // Validated rather than trusted: both values divide in PhaseOf, so a
         // zero would be a divide-by-zero on a code path that runs for every
@@ -189,8 +191,8 @@ namespace Settings {
                      "delete=0x{:02X}{}",
                      noteKey, noteSaveKey, noteCancelKey, noteSwitchKey, noteDeleteKey,
                      noteDeleteNeedsCtrl ? " (+ctrl)" : "");
-        logger::info("settings: moons show={} cycle={}d perPhase={}d", showMoonPhases,
-                     moonCycleDays, moonDaysPerPhase);
+        logger::info("settings: moons show={} followMoonsAndStars={} cycle={}d perPhase={}d",
+                     showMoonPhases, useMoonsAndStars, moonCycleDays, moonDaysPerPhase);
         logger::info("settings: seasons winter={} spring={} summer={} autumn={}",
                      GameDate::kFallbackMonthNames[winterStart],
                      GameDate::kFallbackMonthNames[springStart],
