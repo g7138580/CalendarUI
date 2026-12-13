@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json",
   "name": "calendar-ui",
-  "version-string": "0.1.0",
+  "version-string": "1.2.0",
   "builtin-baseline": "00c5775211f45cd08b37fce0484b4cb940e422ab",
   "dependencies": [
     "commonlib-shared",
